@@ -45,7 +45,7 @@ public interface ICalendarService
     Task<List<EventCallDto>> GetEventCallsAsync(Guid academyId, Guid eventId);
     Task<EventCallDto?> GetMyEventCallAsync(Guid academyId, Guid eventId, Guid studentId);
     Task<int> AutoGenerateEventCallsAsync(Guid academyId, Guid eventId);
-    Task<EventCallDto> UpdateEventCallStatusAsync(Guid academyId, Guid eventCallId, bool? isConfirmed);
+    Task<EventCallDto> UpdateEventCallStatusAsync(Guid academyId, Guid eventCallId, bool? isConfirmed, bool fromFamily = false);
     
     // ── Phase 3: Mobile App endpoints ──
 

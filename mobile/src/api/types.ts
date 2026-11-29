@@ -370,7 +370,8 @@ export interface EncounterFinance {
   expenses: number;
   result: number;
   lines: { feeName: string; count: number; charged: number; collected: number }[];
-  charges?: { id: string; studentName: string; feeName: string; status: number; amount: number; amountPaid: number; isPaid: boolean }[];
+  /** status 1 = se cobra (asistió); los demás no se cobran (faltó, exonerado…). paymentRecordId: deuda en Cobranzas (servidores anteriores no lo envían). */
+  charges?: { id: string; studentId: string; studentName: string; feeName: string; status: number; amount: number; amountPaid: number; isPaid: boolean; paymentRecordId?: string | null }[];
   expenseItems?: { id: string; description: string; amount: number }[];
 }
 

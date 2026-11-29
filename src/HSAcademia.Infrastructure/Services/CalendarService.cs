@@ -10,11 +10,16 @@ namespace HSAcademia.Infrastructure.Services;
 public class CalendarService : ICalendarService
 {
     private readonly AppDbContext _db;
+    private readonly AuditService? _audit;
 
-    public CalendarService(AppDbContext db)
+    public CalendarService(AppDbContext db, AuditService? audit = null)
     {
         _db = db;
+        _audit = audit;
     }
+
+    /// <summary>Mensaje cuando la familia intenta cambiar una respuesta ya enviada.</summary>
+    public const string CallAnswerLockedMessage = "Ya respondiste esta convocatoria. Si necesitas cambiarla, avisa a tu entrenador.";
 
     // =========================================================
     // GET EVENTS FOR MONTH  (real + virtual birthdays)
@@ -442,7 +447,12 @@ public class CalendarService : ICalendarService
         return newCalls.Count;
     }
 
-    public async Task<EventCallDto> UpdateEventCallStatusAsync(Guid academyId, Guid eventCallId, bool? isConfirmed)
+    /// <summary>
+    /// Respuesta a una convocatoria. La familia responde UNA sola vez (Asistirá / No asistirá): después la respuesta
+    /// queda fija y solo el personal la corrige (queda en auditoría). Repetir la misma respuesta no es error
+    /// (reintento sin señal).
+    /// </summary>
+    public async Task<EventCallDto> UpdateEventCallStatusAsync(Guid academyId, Guid eventCallId, bool? isConfirmed, bool fromFamily = false)
     {
         var call = await _db.EventCalls
             .Include(c => c.Student)
@@ -450,10 +460,22 @@ public class CalendarService : ICalendarService
             .FirstOrDefaultAsync(c => c.AcademyId == academyId && c.Id == eventCallId)
             ?? throw new KeyNotFoundException("Convocatoria no encontrada.");
 
-        call.IsConfirmed = isConfirmed;
-        call.UpdatedAt = DateTime.UtcNow;
+        if (fromFamily)
+        {
+            if (isConfirmed == null) throw new InvalidOperationException("Elige si asistirá o no asistirá.");
+            if (call.IsConfirmed != null && call.IsConfirmed != isConfirmed) throw new InvalidOperationException(CallAnswerLockedMessage);
+        }
 
-        await _db.SaveChangesAsync();
+        if (call.IsConfirmed != isConfirmed)
+        {
+            var previous = call.IsConfirmed;
+            call.IsConfirmed = isConfirmed;
+            call.UpdatedAt = DateTime.UtcNow;
+            if (!fromFamily)
+                _audit?.Add(academyId, "calls.answer.set", nameof(EventCall), call.Id,
+                    new { call.EventId, call.StudentId, previous, isConfirmed });
+            await _db.SaveChangesAsync();
+        }
 
         return new EventCallDto
         {

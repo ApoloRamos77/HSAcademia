@@ -8,6 +8,7 @@ import {
 import toast from 'react-hot-toast';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import MatchResultModal from '../../components/MatchResultModal';
+import CallAnswerSelect from '../../components/CallAnswerSelect';
 
 // ─────────────────────────── helpers ────────────────────────────
 const EVENT_TYPES = [
@@ -989,9 +990,7 @@ export default function Calendario() {
                           <td>{c.studentName}</td>
                           <td>{c.studentCategory}</td>
                           <td>
-                            {c.isConfirmed === true && <span style={{ color: '#10b981', fontWeight: 'bold' }}>Confirmado</span>}
-                            {c.isConfirmed === false && <span style={{ color: '#ef4444', fontWeight: 'bold' }}>Rechazado</span>}
-                            {c.isConfirmed === null && <span style={{ color: '#f59e0b', fontWeight: 'bold' }}>Pendiente</span>}
+                            <CallAnswerSelect call={c} onChanged={u => setCalls(list => list.map(x => (x.id === u.id ? u : x)))} />
                           </td>
                         </tr>
                       ))}
