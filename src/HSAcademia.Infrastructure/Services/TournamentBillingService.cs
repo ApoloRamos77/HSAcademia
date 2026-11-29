@@ -772,6 +772,7 @@ public class TournamentBillingService
                 RecAmount = c.PaymentRecord != null ? c.PaymentRecord.Amount : (decimal?)null,
                 RecPaid = c.PaymentRecord != null ? c.PaymentRecord.AmountPaid : 0m,
                 RecIsPaid = c.PaymentRecord != null && c.PaymentRecord.IsPaid,
+                c.PaymentRecordId,
             }).ToListAsync();
         var evIds = rows.Where(r => r.EventId.HasValue).Select(r => r.EventId!.Value).Distinct().ToList();
         var evs = await _db.Events.IgnoreQueryFilters().AsNoTracking().Where(e => evIds.Contains(e.Id))
@@ -789,7 +790,7 @@ public class TournamentBillingService
                 StudentId = r.StudentId, StudentName = r.StudentName.Trim(),
                 Status = (int)r.Status,
                 Amount = r.RecAmount ?? r.Amount,
-                AmountPaid = r.RecPaid, IsPaid = r.RecIsPaid,
+                AmountPaid = r.RecPaid, IsPaid = r.RecIsPaid, PaymentRecordId = r.PaymentRecordId,
                 Confirmed = r.EventId.HasValue ? calls.FirstOrDefault(c => c.EventId == r.EventId && c.StudentId == r.StudentId)?.IsConfirmed : null,
                 DecidedByName = r.DecidedByName, Note = r.Note, ManualWaiver = r.ManualWaiver,
             };

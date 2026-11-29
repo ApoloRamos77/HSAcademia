@@ -56,6 +56,8 @@ const NOTE_PRESETS = {
  */
 export default function FieldPaymentScreen({ route, navigation }: any) {
   const student: StudentSummary = route.params.student;
+  // Desde la pantalla del partido llegan las deudas del encuentro: solo esas quedan marcadas.
+  const onlyDebtIds: string[] | undefined = route.params.debtIds?.length ? route.params.debtIds : undefined;
   const { academy, can } = useAuth();
   const canDebts = can('collections.collect');
   const canProducts = canDebts || can('store.sell');
@@ -98,10 +100,11 @@ export default function FieldPaymentScreen({ route, navigation }: any) {
     setSel(prev => {
       const next: Record<string, DebtSel> = {};
       data.family.pendingDebts.forEach(d => {
-        next[d.id] = prev[d.id] ?? { on: d.studentId === student.id, partial: false, amount: '', reg: d.requiresRegularization ? makeReg(data.lateFee) : undefined };
+        next[d.id] = prev[d.id] ?? { on: onlyDebtIds ? onlyDebtIds.includes(d.id) : d.studentId === student.id, partial: false, amount: '', reg: d.requiresRegularization ? makeReg(data.lateFee) : undefined };
       });
       return next;
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, student.id]);
 
   const debts = useMemo(() => data?.family.pendingDebts ?? [], [data]);

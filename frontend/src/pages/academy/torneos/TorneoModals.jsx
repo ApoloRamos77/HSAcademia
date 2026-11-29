@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { X, Search, Trash2, Plus, AlertTriangle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../../api/axios';
+import CallAnswerSelect from '../../../components/CallAnswerSelect';
 import SameDayDiscount from './SameDayDiscount';
 import {
   FORMATS, SCHEDULE_MODES, LEGACY_SCHEDULE, MODALITIES, LEVELS, STATUSES, MATCH_STATUSES, DAYS, errMsg,
@@ -811,11 +812,7 @@ export function MatchCallsModal({ match, onClose, onChanged }) {
                 <tr key={c.id}>
                   <td>{c.studentName}</td>
                   <td>{c.studentCategory}</td>
-                  <td>
-                    {c.isConfirmed === true && <span className="badge badge-success">Confirmado</span>}
-                    {c.isConfirmed === false && <span className="badge badge-danger">No va</span>}
-                    {c.isConfirmed === null && <span className="badge badge-warning">Pendiente</span>}
-                  </td>
+                  <td><CallAnswerSelect call={c} onChanged={u => { setCalls(list => list.map(x => (x.id === u.id ? u : x))); onChanged(); }} /></td>
                   <td><button className="btn-icon text-danger" onClick={() => remove(c)} aria-label="Quitar de este partido"><Trash2 size={15} /></button></td>
                 </tr>
               ))}

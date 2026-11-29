@@ -94,16 +94,30 @@ export default function AgendaScreen() {
     return { events, calls, tournaments };
   }, [student?.id]);
 
-  const answer = async (call: MyCall, isConfirmed: boolean) => {
+  // La respuesta se envía una sola vez: después queda fija y solo el entrenador o la academia la corrigen.
+  const send = async (call: MyCall, isConfirmed: boolean) => {
     setBusy(call.callId);
     try {
       await api.put(`/calendar/mobile/calls/${call.callId}/confirm`, { isConfirmed });
       setData(d => d && ({ ...d, calls: d.calls.map(c => (c.callId === call.callId ? { ...c, isConfirmed } : c)) }));
     } catch (e) {
       Alert.alert('No se pudo responder', errorMessage(e));
+      refresh();
     } finally {
       setBusy(null);
     }
+  };
+  const answer = (call: MyCall, isConfirmed: boolean) => {
+    Alert.alert(
+      isConfirmed ? '¿Confirmas que asistirá?' : '¿Confirmas que no asistirá?',
+      `${call.studentName} · ${call.title}
+
+Una vez enviada, la respuesta no se puede cambiar desde la app. Si luego necesitas cambiarla, avisa a tu entrenador.`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: isConfirmed ? 'Sí, asistirá' : 'Sí, no asistirá', style: isConfirmed ? 'default' : 'destructive', onPress: () => send(call, isConfirmed) },
+      ],
+    );
   };
 
   const authorize = (t: MyTournament) => {
@@ -217,12 +231,16 @@ export default function AgendaScreen() {
                 {c.isConfirmed === false && <Badge tone="danger" text="No asistirá" />}
                 {c.isConfirmed === null && <Badge tone="warning" text="Por confirmar" />}
               </Row>
-              <Row style={{ marginTop: spacing.md }}>
-                <Button compact title="Asistirá" variant={c.isConfirmed === true ? 'success' : 'secondary'} style={{ flex: 1 }}
-                  loading={busy === c.callId} onPress={() => answer(c, true)} />
-                <Button compact title="No asistirá" variant={c.isConfirmed === false ? 'danger' : 'ghost'} style={{ flex: 1 }}
-                  disabled={busy === c.callId} onPress={() => answer(c, false)} />
-              </Row>
+              {c.isConfirmed === null ? (
+                <Row style={{ marginTop: spacing.md }}>
+                  <Button compact title="Asistirá" variant="secondary" style={{ flex: 1 }}
+                    loading={busy === c.callId} onPress={() => answer(c, true)} />
+                  <Button compact title="No asistirá" variant="ghost" style={{ flex: 1 }}
+                    disabled={busy === c.callId} onPress={() => answer(c, false)} />
+                </Row>
+              ) : (
+                <Text style={[font.tiny, { marginTop: spacing.sm }]}>Respuesta enviada. Si necesitas cambiarla, avisa a tu entrenador.</Text>
+              )}
             </Card>
           ))}
         </>

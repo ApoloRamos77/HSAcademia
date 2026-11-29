@@ -352,11 +352,33 @@ public class CalendarController : ControllerBase
         try
         {
             var academyId = GetAcademyId();
-            // Un apoderado/alumno solo puede confirmar convocatorias de sus propios alumnos.
-            if (User.IsEndUser() && !await access.UserOwnsEventCallAsync(academyId, User.GetUserId(), callId))
+            // Solo responde la familia (apoderado o alumno) y solo convocatorias de sus propios alumnos.
+            // El personal corrige respuestas con PUT calls/{callId}/answer (requiere permiso de eventos).
+            if (!User.IsEndUser())
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "El personal corrige la respuesta desde la lista de convocados." });
+            if (!await access.UserOwnsEventCallAsync(academyId, User.GetUserId(), callId))
                 return StatusCode(StatusCodes.Status403Forbidden, new { message = "No puedes responder esta convocatoria." });
 
-            var updated = await _calendarService.UpdateEventCallStatusAsync(academyId, callId, dto.IsConfirmed);
+            // La familia responde una sola vez; luego la respuesta queda fija.
+            var updated = await _calendarService.UpdateEventCallStatusAsync(academyId, callId, dto.IsConfirmed, fromFamily: true);
+            return Ok(updated);
+        }
+        catch (KeyNotFoundException) { return NotFound(); }
+        catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+    }
+
+    /// <summary>
+    /// El personal corrige la respuesta de una convocatoria (Asistirá / No asistirá / Pendiente), p. ej. cuando la
+    /// familia avisa un cambio. Queda en auditoría (calls.answer.set).
+    /// </summary>
+    [HttpPut("calls/{callId:guid}/answer")]
+    [Authorize(Roles = "AcademyAdmin,Staff")]
+    [RequirePermission(Permissions.EventsManage)]
+    public async Task<IActionResult> SetEventCallAnswer(Guid callId, [FromBody] UpdateEventCallDto dto)
+    {
+        try
+        {
+            var updated = await _calendarService.UpdateEventCallStatusAsync(GetAcademyId(), callId, dto.IsConfirmed);
             return Ok(updated);
         }
         catch (KeyNotFoundException) { return NotFound(); }

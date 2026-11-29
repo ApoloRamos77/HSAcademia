@@ -62,6 +62,8 @@ public class TournamentChargeDto
     public decimal Amount { get; set; }
     public decimal AmountPaid { get; set; }
     public bool IsPaid { get; set; }
+    /// <summary>Deuda en Cobranzas (para cobrarla directo desde la app).</summary>
+    public Guid? PaymentRecordId { get; set; }
     public bool? Confirmed { get; set; }
     public string? DecidedByName { get; set; }
     public string? Note { get; set; }
