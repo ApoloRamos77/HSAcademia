@@ -82,6 +82,26 @@ public class AttendanceController : ControllerBase
     /// Returns the attendance list for a specific calendar event.
     /// Returns 409 Conflict if the 15-minute window hasn't opened yet.
     /// </summary>
+    /// <summary>
+    /// GET /api/attendance/sessions?from=2026-11-01&amp;to=2026-12-10&amp;headquarterId=&amp;categoryId=
+    /// Sesiones del rango con su estado (tomada, pendiente, hoy, próxima, cerrada), de la más reciente a la más antigua.
+    /// </summary>
+    [HttpGet("sessions")]
+    [Authorize(Roles = "AcademyAdmin,Staff")]
+    [RequirePermission(Permissions.AttendanceTake)]
+    public async Task<IActionResult> GetSessions([FromQuery] DateTime from, [FromQuery] DateTime to,
+        [FromQuery] Guid? headquarterId = null, [FromQuery] Guid? categoryId = null)
+    {
+        var academyId = GetAcademyId();
+        if (academyId == Guid.Empty) return Unauthorized();
+        try
+        {
+            return Ok(await _attendanceService.GetSessionsAsync(academyId, User.GetUserId(), User.IsInRole("AcademyAdmin"),
+                from, to, headquarterId, categoryId));
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
     [HttpGet("event/{eventId}")]
     [Authorize(Roles = "AcademyAdmin,Staff")]
     [RequirePermission(Permissions.AttendanceTake)]

@@ -18,8 +18,17 @@ public class StaffAttendanceController : ControllerBase
     public StaffAttendanceController(StaffAttendanceService service) => _service = service;
 
     [HttpGet("sessions")]
-    public async Task<IActionResult> Sessions([FromQuery] DateTime? date = null) =>
-        Ok(await _service.GetSessionsAsync(User.GetAcademyId(), User.GetUserId(), date?.Date ?? AcademyClock.Today));
+    public async Task<IActionResult> Sessions([FromQuery] DateTime? date = null, [FromQuery] DateTime? from = null, [FromQuery] DateTime? to = null)
+    {
+        try
+        {
+            // Con from/to (web): rango, de la más reciente a la más antigua. Con date (app): un día, en orden de hora.
+            if (from.HasValue && to.HasValue)
+                return Ok(await _service.GetSessionsAsync(User.GetAcademyId(), User.GetUserId(), from.Value, to.Value, descending: true));
+            return Ok(await _service.GetSessionsAsync(User.GetAcademyId(), User.GetUserId(), date?.Date ?? AcademyClock.Today));
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
 
     [HttpGet("trainers")]
     public async Task<IActionResult> Trainers() => Ok(await _service.GetTrainersAsync(User.GetAcademyId()));

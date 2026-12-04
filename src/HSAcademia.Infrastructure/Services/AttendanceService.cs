@@ -1116,6 +1116,106 @@ public class AttendanceService : IAttendanceService
         return closed;
     }
 
+    /// <summary>
+    /// Sesiones (entrenamientos y partidos) de un rango de fechas con su estado de asistencia, de la más reciente a la más antigua.
+    /// El personal ve las que dicta o las de sus categorías; el administrador, todas. Rango máximo: 186 días.
+    /// </summary>
+    public async Task<List<AttendanceSessionDto>> GetSessionsAsync(Guid academyId, Guid userId, bool isAdmin,
+        DateTime from, DateTime to, Guid? headquarterId, Guid? categoryId)
+    {
+        var start = DateTime.SpecifyKind(from.Date, DateTimeKind.Utc);
+        var end = DateTime.SpecifyKind(to.Date, DateTimeKind.Utc).AddDays(1);
+        if (end <= start) throw new Exception("La fecha final debe ser igual o posterior a la inicial.");
+        if ((end - start).TotalDays > 186) throw new Exception("El rango máximo es de 6 meses.");
+
+        var myCategories = isAdmin ? new HashSet<Guid>() : (await _context.Users.AsNoTracking()
+            .Where(u => u.Id == userId && u.AcademyId == academyId)
+            .SelectMany(u => u.AssignedCategories.Select(c => c.Id)).ToListAsync()).ToHashSet();
+
+        var q = _context.Events.AsNoTracking().Include(e => e.Headquarter)
+            .Where(e => e.AcademyId == academyId && !e.IsDeleted && e.StartTime >= start && e.StartTime < end
+                && (e.Type == EventType.Training || e.Type == EventType.FriendlyMatch || e.Type == EventType.TournamentMatch));
+        if (headquarterId.HasValue) q = q.Where(e => e.HeadquarterId == headquarterId.Value);
+        var events = (await q.OrderByDescending(e => e.StartTime).ToListAsync())
+            .Where(e => isAdmin || e.TeacherId == userId || e.AllCategoryIds().Any(myCategories.Contains))
+            .Where(e => !categoryId.HasValue || e.AllCategoryIds().Contains(categoryId.Value))
+            .ToList();
+        if (events.Count == 0) return new List<AttendanceSessionDto>();
+
+        var eventIds = events.Select(e => e.Id).ToList();
+        var allCats = events.SelectMany(e => e.AllCategoryIds()).Distinct().ToList();
+        var categoryNames = await _context.Categories.AsNoTracking().Where(c => c.AcademyId == academyId && allCats.Contains(c.Id))
+            .ToDictionaryAsync(c => c.Id, c => c.Name);
+        var activeByCategory = await _context.Students.AsNoTracking()
+            .Where(s => s.AcademyId == academyId && s.IsActive && allCats.Contains(s.CategoryId))
+            .GroupBy(s => s.CategoryId).Select(g => new { g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Key, x => x.Count);
+        var matchIds = events.Where(e => e.TournamentTeamId.HasValue).Select(e => e.Id).ToList();
+        var calledByEvent = matchIds.Count == 0 ? new Dictionary<Guid, int>() : await _context.EventCalls.AsNoTracking()
+            .Where(c => matchIds.Contains(c.EventId)).GroupBy(c => c.EventId).Select(g => new { g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Key, x => x.Count);
+
+        var marks = await _context.Attendances.AsNoTracking()
+            .Where(a => a.AcademyId == academyId && a.EventId != null && eventIds.Contains(a.EventId.Value))
+            .GroupBy(a => new { a.EventId, a.Status }).Select(g => new { g.Key.EventId, g.Key.Status, Count = g.Count() })
+            .ToListAsync();
+        // Marcas antiguas "por fecha" (sin sesión): cuentan para las sesiones de ese día de sus categorías.
+        var legacy = await _context.Attendances.AsNoTracking()
+            .Where(a => a.AcademyId == academyId && a.EventId == null && a.Date >= start && a.Date < end && allCats.Contains(a.Student.CategoryId))
+            .GroupBy(a => new { a.Date, a.Student.CategoryId, a.Status })
+            .Select(g => new { g.Key.Date, g.Key.CategoryId, g.Key.Status, Count = g.Count() })
+            .ToListAsync();
+
+        var teacherIds = events.Where(e => e.TeacherId.HasValue).Select(e => e.TeacherId!.Value).Distinct().ToList();
+        var teachers = await _context.Users.AsNoTracking().Where(u => teacherIds.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => (u.FirstName + " " + u.LastName).Trim());
+        var now = AcademyClock.WallNow;
+
+        return events.Select(ev =>
+        {
+            var cats = ev.AllCategoryIds();
+            var counts = marks.Where(m => m.EventId == ev.Id).ToDictionary(m => m.Status, m => m.Count);
+            if (counts.Count == 0 && !ev.TournamentTeamId.HasValue)
+                counts = legacy.Where(l => l.Date.Date == ev.StartTime.Date && cats.Contains(l.CategoryId))
+                    .GroupBy(l => l.Status).ToDictionary(g => g.Key, g => g.Sum(x => x.Count));
+            int Count(AttendanceStatus s) => counts.GetValueOrDefault(s);
+            var marked = counts.Values.Sum();
+
+            var noAttendance = AttendanceWindow.PendingMatchReason(ev) != null
+                || ev.MatchStatus is MatchStatus.Postponed or MatchStatus.Suspended or MatchStatus.WalkoverWon or MatchStatus.WalkoverLost;
+            var status = ev.AttendanceClosed ? "closed"
+                : marked > 0 ? "taken"
+                : noAttendance ? "none"
+                : now < AttendanceWindow.OpensAt(ev) ? "upcoming"
+                : ev.StartTime.Date == now.Date ? "today"
+                : "pending";
+
+            return new AttendanceSessionDto
+            {
+                EventId = ev.Id,
+                Title = ev.Title,
+                Type = (int)ev.Type,
+                Date = ev.StartTime.ToString("yyyy-MM-dd"),
+                StartTime = ev.StartTime.ToString("HH:mm"),
+                EndTime = ev.EndTime.ToString("HH:mm"),
+                CategoryIds = cats,
+                CategoryName = string.Join(", ", cats.Select(c => categoryNames.GetValueOrDefault(c)).Where(n => !string.IsNullOrEmpty(n))),
+                HeadquarterId = ev.HeadquarterId,
+                HeadquarterName = ev.Headquarter?.Name ?? "",
+                TeacherName = ev.TeacherId.HasValue ? teachers.GetValueOrDefault(ev.TeacherId.Value) : null,
+                Status = status,
+                Expected = ev.TournamentTeamId.HasValue ? calledByEvent.GetValueOrDefault(ev.Id) : cats.Sum(c => activeByCategory.GetValueOrDefault(c)),
+                Marked = marked,
+                Present = Count(AttendanceStatus.Present),
+                Late = Count(AttendanceStatus.Late),
+                Absent = Count(AttendanceStatus.Absent),
+                Excused = Count(AttendanceStatus.Excused),
+                AttendanceClosed = ev.AttendanceClosed,
+                BlockReason = ev.AttendanceClosed ? "La lista está cerrada." : AttendanceWindow.BlockReason(ev, isAdmin)
+            };
+        }).ToList();
+    }
+
     public async Task<List<StaffTrainingSessionDto>> GetStaffTrainingHistoryAsync(
         Guid academyId, Guid staffUserId, int months, Guid? headquarterId = null, int aheadMonths = 1)
     {

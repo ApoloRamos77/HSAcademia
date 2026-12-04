@@ -79,4 +79,5 @@ public interface IAttendanceService
 
     /// <summary>Returns the training session history for a staff member's assigned categories.</summary>
     Task<List<StaffTrainingSessionDto>> GetStaffTrainingHistoryAsync(Guid academyId, Guid staffUserId, int months, Guid? headquarterId = null, int aheadMonths = 1);
+    Task<List<AttendanceSessionDto>> GetSessionsAsync(Guid academyId, Guid userId, bool isAdmin, DateTime from, DateTime to, Guid? headquarterId, Guid? categoryId);
 }
