@@ -25,6 +25,13 @@ const money = v => `S/ ${Number(v || 0).toFixed(2)}`;
 const day = iso => (iso || '').slice(0, 10);
 const dm = iso => { const [, m, d] = day(iso).split('-'); return d ? `${d}/${m}` : ''; };
 const errMsg = (err, fallback) => err?.response?.data?.message || fallback;
+const todayLocal = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const periodLabel = (y, m) => `${MONTHS[m - 1]} ${y}`;
+/** Periodos que admite un adelanto: el mes de la fecha, el anterior y el siguiente ("AAAA-MM"). */
+const advancePeriods = date => {
+  const [y, m] = (date || todayLocal()).split('-').map(Number);
+  return [-1, 0, 1].map(k => { const d = new Date(y, m - 1 + k, 1); return { value: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`, label: periodLabel(d.getFullYear(), d.getMonth() + 1) }; });
+};
 
 /** Nómina: liquidaciones por periodo (borrador → aprobada → pagada), fichas laborales, tarifarios y adelantos. */
 export default function StaffPaymentsTab() {
@@ -162,7 +169,7 @@ export default function StaffPaymentsTab() {
                                   <button className="btn btn-sm btn-primary" onClick={() => act(() => api.post(`/payroll/payments/${p.id}/approve`), 'Liquidación aprobada')}>Aprobar</button>
                                 </>}
                                 {p.status === 'Approved' && <>
-                                  <button className="btn btn-sm btn-success" onClick={() => setPaying({ id: p.id, name: p.staffName, total: p.total, method: 'Cash', paidOn: new Date().toISOString().slice(0, 10) })}>Pagar</button>
+                                  <button className="btn btn-sm btn-success" onClick={() => setPaying({ id: p.id, name: p.staffName, total: p.total, periodStart: p.periodStart, periodEnd: p.periodEnd, periodYear: p.periodYear, periodMonth: p.periodMonth, method: 'Cash', paidOn: todayLocal() })}>Pagar</button>
                                   <button className="btn-icon" title="Volver a borrador" onClick={() => act(() => api.post(`/payroll/payments/${p.id}/reopen`), 'Volvió a borrador')}><RotateCcw size={15} /></button>
                                 </>}
                                 {p.status !== 'Paid' && (
@@ -239,17 +246,17 @@ export default function StaffPaymentsTab() {
       {section === 'advances' && (
         <div className="card overflow-hidden">
           <div className="card-header flex justify-between items-center">
-            <div><h3 className="card-title">Adelantos</h3><p className="text-muted mt-1">Se descuentan solos en la siguiente liquidación.</p></div>
-            <button className="btn btn-primary flex items-center gap-2" onClick={() => setAdvanceForm({ staffId: '', date: new Date().toISOString().slice(0, 10), amount: '', concept: '', method: 'Cash' })}><Plus size={16} /> Registrar adelanto</button>
+            <div><h3 className="card-title">Adelantos</h3><p className="text-muted mt-1">Cada adelanto es a cuenta de un periodo: lo descuenta la liquidación de ese mes y el resumen financiero lo cuenta en ese mes.</p></div>
+            <button className="btn btn-primary flex items-center gap-2" onClick={() => { const d = todayLocal(); setAdvanceForm({ staffId: '', date: d, period: d.slice(0, 7), amount: '', concept: '', method: 'Cash' }); }}><Plus size={16} /> Registrar adelanto</button>
           </div>
           <div className="table-container">
             <table className="table">
-              <thead><tr><th>Fecha</th><th>Personal</th><th>Concepto</th><th>Monto</th><th>Estado</th><th></th></tr></thead>
+              <thead><tr><th>Fecha</th><th>Personal</th><th>Periodo que paga</th><th>Concepto</th><th>Monto</th><th>Estado</th><th></th></tr></thead>
               <tbody>
-                {advances.length === 0 ? <tr><td colSpan="6" className="text-center p-6 text-text-muted">Sin adelantos registrados.</td></tr>
+                {advances.length === 0 ? <tr><td colSpan="7" className="text-center p-6 text-text-muted">Sin adelantos registrados.</td></tr>
                   : advances.map(a => (
                     <tr key={a.id}>
-                      <td>{dm(a.date)}</td><td>{a.staffName}</td><td>{a.concept}</td><td>{money(a.amount)}</td>
+                      <td>{dm(a.date)}</td><td>{a.staffName}</td><td>{a.periodMonth ? periodLabel(a.periodYear, a.periodMonth) : ''}</td><td>{a.concept}</td><td>{money(a.amount)}</td>
                       <td>{a.discounted ? <span className="badge badge-success">Descontado</span> : <span className="badge badge-warning">Pendiente</span>}</td>
                       <td className="text-right">{!a.discounted && <button className="btn-icon text-danger" title="Eliminar" onClick={() => window.confirm('¿Eliminar este adelanto?') && act(() => api.delete(`/payroll/advances/${a.id}`), 'Adelanto eliminado')}><Trash2 size={15} /></button>}</td>
                     </tr>
@@ -267,6 +274,7 @@ export default function StaffPaymentsTab() {
         <div className="modal-overlay" onClick={() => setPaying(null)}>
           <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 420 }}>
             <h3 className="modal-title">Pagar a {paying.name}</h3>
+            <p className="text-sm text-text-muted">Periodo que se paga: <b>{dm(paying.periodStart)} – {dm(paying.periodEnd)}</b> ({periodLabel(paying.periodYear, paying.periodMonth)})</p>
             <p className="text-2xl font-bold mb-4">{money(paying.total)}</p>
             <div className="form-group"><label className="form-label">Medio de pago</label>
               <select className="form-control" value={paying.method} onChange={e => setPaying({ ...paying, method: e.target.value })}>{METHODS.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}</select></div>
@@ -353,14 +361,15 @@ export default function StaffPaymentsTab() {
         <div className="modal-overlay" onClick={() => setAdvanceForm(null)}>
           <form className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 440 }} onSubmit={async e => {
             e.preventDefault();
-            const ok = await act(() => api.post('/payroll/advances', { ...advanceForm, amount: parseFloat(advanceForm.amount) }), 'Adelanto registrado');
+            const ok = await act(() => api.post('/payroll/advances', { staffId: advanceForm.staffId, date: advanceForm.date, concept: advanceForm.concept, method: advanceForm.method, amount: parseFloat(advanceForm.amount), periodYear: Number(advanceForm.period.slice(0, 4)), periodMonth: Number(advanceForm.period.slice(5, 7)) }), 'Adelanto registrado');
             if (ok) setAdvanceForm(null);
           }}>
             <h3 className="modal-title">Registrar adelanto</h3>
             <div className="form-group"><label className="form-label">Personal</label>
               <select required className="form-control" value={advanceForm.staffId} onChange={e => setAdvanceForm({ ...advanceForm, staffId: e.target.value })}><option value="">Seleccione...</option>{staffList.map(s => <option key={s.id} value={s.id}>{s.firstName} {s.lastName}</option>)}</select></div>
             <div className="form-row">
-              <div className="form-group"><label className="form-label">Fecha</label><input required type="date" className="form-control" value={advanceForm.date} onChange={e => setAdvanceForm({ ...advanceForm, date: e.target.value })} /></div>
+              <div className="form-group"><label className="form-label">Fecha</label><input required type="date" className="form-control" max={todayLocal()} value={advanceForm.date} onChange={e => { const date = e.target.value; const ok = advancePeriods(date).some(o => o.value === advanceForm.period); setAdvanceForm({ ...advanceForm, date, period: ok ? advanceForm.period : (date || todayLocal()).slice(0, 7) }); }} /></div>
+                <div className="form-group"><label className="form-label">Periodo que paga</label><select required className="form-control" value={advanceForm.period} onChange={e => setAdvanceForm({ ...advanceForm, period: e.target.value })}>{advancePeriods(advanceForm.date).map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></div>
               <div className="form-group"><label className="form-label">Monto (S/)</label><input required type="number" min="0.01" step="0.01" className="form-control" value={advanceForm.amount} onChange={e => setAdvanceForm({ ...advanceForm, amount: e.target.value })} /></div>
             </div>
             <div className="form-group"><label className="form-label">Concepto</label><input required maxLength={150} className="form-control" placeholder="Ej. Pasajes" value={advanceForm.concept} onChange={e => setAdvanceForm({ ...advanceForm, concept: e.target.value })} /></div>
@@ -458,7 +467,7 @@ function PaymentEditor({ editor, setEditor, staffList, onSaved }) {
               <Row label={`Horas / sesiones (${preview.hours} h · ${preview.sessions} ses.)`} value={money(preview.unitsAmount)} />
               {bonus > 0 && <Row label="Bonos" value={`+ ${money(bonus)}`} />}
               {deduct > 0 && <Row label="Descuentos" value={`− ${money(deduct)}`} />}
-              {preview.pendingAdvances.map(a => <Row key={a.id} label={`Adelanto ${dm(a.date)} · ${a.concept}`} value={`− ${money(a.amount)}`} />)}
+              {preview.pendingAdvances.map(a => <Row key={a.id} label={`Adelanto ${dm(a.date)} (${periodLabel(a.periodYear, a.periodMonth)}) · ${a.concept}`} value={`− ${money(a.amount)}`} />)}
               <Row label={<b>Total a pagar</b>} value={<b className={total < 0 ? 'text-danger' : ''}>{money(total)}</b>} />
             </div>
             <div className="form-group mt-3"><label className="form-label">Notas</label><input className="form-control" maxLength={500} value={editor.notes} onChange={e => set({ notes: e.target.value })} /></div>

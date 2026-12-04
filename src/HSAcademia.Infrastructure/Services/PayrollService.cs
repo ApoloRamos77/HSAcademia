@@ -135,7 +135,7 @@ public class PayrollService
     // ─────────────────────────────────────────────────────────────
     public sealed record SessionLine(Guid EventId, string Title, string Time, decimal Hours, string Role, bool Late, decimal Amount, string Rate);
     public sealed record DayLine(DateTime Date, decimal Hours, int Sessions, decimal Amount, List<SessionLine> Items);
-    public sealed record AdvanceLine(Guid Id, DateTime Date, string Concept, decimal Amount);
+    public sealed record AdvanceLine(Guid Id, DateTime Date, string Concept, decimal Amount, int PeriodYear, int PeriodMonth);
     public sealed record Calculation(
         Guid StaffId, string StaffName, string Scheme, string Frequency, DateTime PeriodStart, DateTime PeriodEnd,
         string RateLabel, decimal BaseAmount, decimal UnitsAmount, decimal Hours, int Sessions,
@@ -327,10 +327,13 @@ public class PayrollService
                 rateLabel += $" + honorarios de torneo";
         }
 
+        // Se descuentan los adelantos pendientes de este periodo (mes del fin) o de periodos anteriores.
+        var endKey = end.Year * 12 + end.Month;
         var advances = await _db.StaffAdvances.AsNoTracking()
-            .Where(a => a.AcademyId == academyId && a.StaffId == staffId && a.StaffPaymentId == null && a.Date <= end)
+            .Where(a => a.AcademyId == academyId && a.StaffId == staffId && a.StaffPaymentId == null
+                && a.PeriodYear * 12 + a.PeriodMonth <= endKey)
             .OrderBy(a => a.Date)
-            .Select(a => new AdvanceLine(a.Id, a.Date, a.Concept, a.Amount))
+            .Select(a => new AdvanceLine(a.Id, a.Date, a.Concept, a.Amount, a.PeriodYear, a.PeriodMonth))
             .ToListAsync();
 
         return new Calculation(staffId, $"{staff.FirstName} {staff.LastName}", SchemeLabel(scheme), FrequencyLabel(staff.PayFrequency),
@@ -570,9 +573,13 @@ public class PayrollService
         public decimal Amount { get; set; }
         public string Concept { get; set; } = string.Empty;
         public string? Method { get; set; }
+        /// <summary>Periodo de planilla al que corresponde (null = el mes de la fecha).</summary>
+        public int? PeriodYear { get; set; }
+        public int? PeriodMonth { get; set; }
     }
 
-    public sealed record AdvanceDto(Guid Id, Guid StaffId, string StaffName, DateTime Date, decimal Amount, string Concept, string? Method, bool Discounted, string? CreatedByName);
+    public sealed record AdvanceDto(Guid Id, Guid StaffId, string StaffName, DateTime Date, decimal Amount, string Concept, string? Method, bool Discounted, string? CreatedByName,
+        int PeriodYear, int PeriodMonth);
 
     public async Task<List<AdvanceDto>> AdvancesAsync(Guid academyId, Guid? staffId, bool onlyPending)
     {
@@ -582,7 +589,7 @@ public class PayrollService
         var list = await q.OrderByDescending(a => a.Date).Take(200).ToListAsync();
         var names = await _db.Users.AsNoTracking().Where(u => list.Select(a => a.StaffId).Contains(u.Id))
             .ToDictionaryAsync(u => u.Id, u => u.FirstName + " " + u.LastName);
-        return list.Select(a => new AdvanceDto(a.Id, a.StaffId, names.GetValueOrDefault(a.StaffId, ""), a.Date, a.Amount, a.Concept, a.Method, a.StaffPaymentId != null, a.CreatedByName)).ToList();
+        return list.Select(a => new AdvanceDto(a.Id, a.StaffId, names.GetValueOrDefault(a.StaffId, ""), a.Date, a.Amount, a.Concept, a.Method, a.StaffPaymentId != null, a.CreatedByName, a.PeriodYear, a.PeriodMonth)).ToList();
     }
 
     public async Task<AdvanceDto> AddAdvanceAsync(Guid academyId, AdvanceInput input, string actorName)
@@ -595,15 +602,34 @@ public class PayrollService
         if (date > AcademyClock.Today) throw new Exception("La fecha del adelanto no puede ser futura.");
         if (input.Method != null && !MethodsAllowed.Contains(input.Method)) throw new Exception("Medio de pago no válido.");
         await _periods.EnsureOpenAsync(academyId, date.Year, date.Month, "registrar el adelanto");
+
+        // Periodo que se paga: el mes de la fecha, el anterior o el siguiente.
+        var periodYear = input.PeriodYear ?? date.Year;
+        var periodMonth = input.PeriodMonth ?? date.Month;
+        if (periodMonth < 1 || periodMonth > 12) throw new Exception("Periodo del adelanto no válido.");
+        var diff = (periodYear * 12 + periodMonth) - (date.Year * 12 + date.Month);
+        if (diff < -1 || diff > 1) throw new Exception("El periodo del adelanto debe ser el mes de la fecha, el anterior o el siguiente.");
+        if (periodYear != date.Year || periodMonth != date.Month)
+            await _periods.EnsureOpenAsync(academyId, periodYear, periodMonth, "registrar el adelanto");
+        var periodLastDay = new DateTime(periodYear, periodMonth, DateTime.DaysInMonth(periodYear, periodMonth));
+        var closedBy = await _db.StaffPayments.AsNoTracking()
+            .Where(p => p.AcademyId == academyId && p.StaffId == staff.Id && p.Status != StaffPaymentStatus.Draft
+                && p.PeriodStart <= periodLastDay && p.PeriodEnd >= periodLastDay)
+            .Select(p => (StaffPaymentStatus?)p.Status).FirstOrDefaultAsync();
+        if (closedBy == StaffPaymentStatus.Paid)
+            throw new Exception($"La planilla de {MonthName(periodMonth)} {periodYear} de esta persona ya se pagó: elige el periodo siguiente.");
+        if (closedBy != null)
+            throw new Exception($"La liquidación de {MonthName(periodMonth)} {periodYear} de esta persona ya está aprobada: vuelve a borrador para descontar el adelanto o elige el periodo siguiente.");
+
         var a = new StaffAdvance
         {
-            AcademyId = academyId, StaffId = staff.Id, Date = date, Amount = Math.Round(input.Amount, 2),
-            Concept = concept, Method = input.Method, CreatedByName = actorName
+            AcademyId = academyId, StaffId = staff.Id, Date = date, PeriodYear = periodYear, PeriodMonth = periodMonth,
+            Amount = Math.Round(input.Amount, 2), Concept = concept, Method = input.Method, CreatedByName = actorName
         };
         _db.StaffAdvances.Add(a);
-        _audit.Add(academyId, "payroll.advance.created", nameof(StaffAdvance), a.Id, new { a.StaffId, a.Date, a.Amount, a.Concept });
+        _audit.Add(academyId, "payroll.advance.created", nameof(StaffAdvance), a.Id, new { a.StaffId, a.Date, a.PeriodYear, a.PeriodMonth, a.Amount, a.Concept });
         await _db.SaveChangesAsync();
-        return new AdvanceDto(a.Id, a.StaffId, $"{staff.FirstName} {staff.LastName}", a.Date, a.Amount, a.Concept, a.Method, false, a.CreatedByName);
+        return new AdvanceDto(a.Id, a.StaffId, $"{staff.FirstName} {staff.LastName}", a.Date, a.Amount, a.Concept, a.Method, false, a.CreatedByName, a.PeriodYear, a.PeriodMonth);
     }
 
     public async Task DeleteAdvanceAsync(Guid academyId, Guid id)
@@ -633,6 +659,9 @@ public class PayrollService
         var advances = await AdvancesAsync(academyId, userId, onlyPending: true);
         return new MyPayroll(SchemeLabel(staff.PaymentType), FrequencyLabel(staff.PayFrequency), current, payments, advances);
     }
+
+    private static readonly string[] MonthNames = { "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre" };
+    private static string MonthName(int month) => MonthNames[month - 1];
 
     private static string? Trim(string? value, int max)
     {

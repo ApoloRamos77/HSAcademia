@@ -45,6 +45,40 @@ public class AddPettyCashTransactionDto
 }
 
 // ── Staff Payments ─────────────────────────────────────────
+public class PayrollMonthDetailDto
+{
+    public List<PayrollMonthLiquidationDto> Liquidations { get; set; } = new();
+    public List<PayrollMonthAdvanceDto> Advances { get; set; } = new();
+}
+
+public class PayrollMonthLiquidationDto
+{
+    public Guid Id { get; set; }
+    public string StaffName { get; set; } = string.Empty;
+    public DateTime PeriodStart { get; set; }
+    public DateTime PeriodEnd { get; set; }
+    /// <summary>Sueldo + horas/sesiones + bonos.</summary>
+    public decimal Gross { get; set; }
+    public decimal AdvancesDiscounted { get; set; }
+    public decimal OtherDeductions { get; set; }
+    public decimal Net { get; set; }
+    public bool Paid { get; set; }
+    public DateTime? PaidAt { get; set; }
+    public string? PaymentMethod { get; set; }
+}
+
+public class PayrollMonthAdvanceDto
+{
+    public Guid Id { get; set; }
+    public Guid StaffId { get; set; }
+    public string StaffName { get; set; } = string.Empty;
+    public DateTime Date { get; set; }
+    public string Concept { get; set; } = string.Empty;
+    public decimal Amount { get; set; }
+    public string? Method { get; set; }
+    public bool Discounted { get; set; }
+}
+
 public class StaffPaymentDto
 {
     public Guid Id { get; set; }
@@ -93,7 +127,16 @@ public class FinanceSummaryDto
     /// <summary>Ingresos extra por ventas de tienda.</summary>
     public decimal TotalStoreRevenue { get; set; }
     public decimal TotalExpenses { get; set; }
+    /// <summary>Nómina del periodo = liquidaciones pagadas (neto) + adelantos del periodo.</summary>
     public decimal TotalStaffPayments { get; set; }
+    /// <summary>Neto de las liquidaciones pagadas cuyo periodo es este mes.</summary>
+    public decimal StaffPaidLiquidations { get; set; }
+    /// <summary>Adelantos entregados a cuenta de la planilla de este mes.</summary>
+    public decimal StaffAdvances { get; set; }
+    /// <summary>Liquidaciones aprobadas de este mes aún sin pagar (informativo, no resta del balance).</summary>
+    public decimal StaffApprovedUnpaid { get; set; }
+    /// <summary>Gastos de caja chica del mes (incluidos en TotalExpenses).</summary>
+    public decimal PettyCashExpenses { get; set; }
     /// <summary>Suma de montos que se dejaron de cobrar (becas, exoneraciones, obsequios).</summary>
     public decimal TotalDiscounts { get; set; }
     /// <summary>Pérdida real por obsequios de tienda (costo de artículos entregados).</summary>

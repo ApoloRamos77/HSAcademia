@@ -29,7 +29,16 @@ const EXPENSE_LABELS = {
   'PurchaseProducts': '🛒 Compra Prod. Venta',
   'Payments': '💳 Pagos/Servicios',
   'Tournament': '🏆 Torneos',
+  'PettyCash': '👛 Caja chica',
   'Other': '📋 Otro',
+};
+
+/** Fecha corta dd/mm/aaaa: las fechas "solo día" llegan como 2026-12-05T00:00:00 y no deben correrse por la zona horaria. */
+const fmtDay = iso => {
+  if (!iso) return '';
+  const s = String(iso);
+  if (/T00:00:00(\.0+)?Z?$/.test(s) || s.length === 10) { const [y, m, d] = s.slice(0, 10).split('-'); return `${d}/${m}/${y}`; }
+  return new Date(s).toLocaleDateString('es-PE');
 };
 
 const PIE_COLORS = ['#6366f1', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#06b6d4'];
@@ -180,11 +189,19 @@ export default function FinanceDashboardTab() {
           return d.getMonth() + 1 === month && d.getFullYear() === year && s.status !== 'Voided';
         });
       } else if (type === 'expenses') {
-        const res = await api.get(`/finances-premium/expenses?year=${year}&month=${month}`);
-        resData = res.data;
+        const [res, petty] = await Promise.all([
+          api.get(`/finances-premium/expenses?year=${year}&month=${month}`),
+          api.get(`/finances-premium/petty-cash?year=${year}&month=${month}`).catch(() => ({ data: [] }))
+        ]);
+        const pettyRows = petty.data.flatMap(pc => pc.transactions
+          .filter(t => t.type === 2)
+          .map(t => ({ date: t.date, type: 'PettyCash', description: t.concept, supplier: pc.headquarterName, amount: t.amount })));
+        resData = [...res.data, ...pettyRows].sort((a, b) => new Date(a.date) - new Date(b.date));
       } else if (type === 'staff') {
-        const res = await api.get(`/finances-premium/staff-payments?year=${year}&month=${month}`);
-        resData = res.data;
+        const res = await api.get(`/finances-premium/payroll-detail?year=${year}&month=${month}`);
+        const liq = res.data.liquidations.map(l => ({ ...l, kind: 'liq' }));
+        const adv = res.data.advances.map(a => ({ ...a, kind: 'adv' }));
+        resData = [...liq, ...adv];
       } else if (type === 'losses') {
         const res = await api.get(`/finances/debts/all?year=${year}&month=${month}`);
         // Filter those with discount amount
@@ -294,6 +311,9 @@ export default function FinanceDashboardTab() {
               <div className="stat-label">Egresos</div>
               <div className="stat-value text-3xl font-bold" style={{ color: '#f97316' }}>S/ {summary.totalExpenses.toFixed(2)}</div>
               <div className="text-sm text-text-muted mt-1">Gastos del período</div>
+              {summary.pettyCashExpenses > 0 && (
+                <div className="text-xs text-text-secondary mt-1">Incluye caja chica: <b>S/ {summary.pettyCashExpenses.toFixed(2)}</b></div>
+              )}
               <div className="stat-icon" style={{ color: '#f97316' }}><TrendingDown size={32}/></div>
             </div>
 
@@ -304,7 +324,13 @@ export default function FinanceDashboardTab() {
             >
               <div className="stat-label">Nómina</div>
               <div className="stat-value text-3xl font-bold" style={{ color: '#f97316' }}>S/ {summary.totalStaffPayments.toFixed(2)}</div>
-              <div className="text-sm text-text-muted mt-1">Pagos confirmados</div>
+              <div className="text-sm text-text-muted mt-1">Planilla de {MONTHS[month-1]}</div>
+              <div className="text-xs text-text-secondary mt-1">
+                Liquidaciones pagadas: <b>S/ {(summary.staffPaidLiquidations || 0).toFixed(2)}</b> · Adelantos: <b>S/ {(summary.staffAdvances || 0).toFixed(2)}</b>
+              </div>
+              {summary.staffApprovedUnpaid > 0 && (
+                <div className="text-xs mt-1" style={{ color: '#f59e0b' }}>Aprobado por pagar: <b>S/ {summary.staffApprovedUnpaid.toFixed(2)}</b> (aún no resta)</div>
+              )}
               <div className="stat-icon" style={{ color: '#f97316' }}><Users size={32}/></div>
             </div>
           </div>
@@ -618,7 +644,7 @@ export default function FinanceDashboardTab() {
                         <><th>Fecha</th><th>Categoría</th><th>Concepto</th><th>Monto</th></>
                       )}
                       {detailModal.type === 'staff' && (
-                        <><th>Staff</th><th>Total Pagado</th><th>Estado</th></>
+                        <><th>Personal</th><th>Detalle</th><th>Monto</th><th>Estado</th></>
                       )}
                       {detailModal.type === 'losses' && (
                         <><th>Alumno</th><th>Descripción</th><th>Período</th><th>Descuento</th></>
@@ -654,13 +680,37 @@ export default function FinanceDashboardTab() {
                             <td className="font-bold" style={{ color: '#f97316' }}>S/ {item.amount.toFixed(2)}</td>
                           </>
                         )}
-                        {detailModal.type === 'staff' && (
+                        {detailModal.type === 'staff' && item.kind === 'liq' && (
                           <>
                             <td>{item.staffName}</td>
-                            <td className="text-warning font-bold">S/ {item.totalPaid.toFixed(2)}</td>
                             <td>
-                              <span className={`badge ${item.status === 'Paid' ? 'badge-success' : 'badge-warning'}`}>
-                                {item.status === 'Paid' ? 'Pagado' : 'Pendiente'}
+                              <div className="font-medium">Liquidación {fmtDay(item.periodStart)} – {fmtDay(item.periodEnd)}</div>
+                              <div className="text-xs text-text-muted">
+                                Bruto S/ {item.gross.toFixed(2)}
+                                {item.advancesDiscounted > 0 && <> · Adelantos descontados − S/ {item.advancesDiscounted.toFixed(2)}</>}
+                                {item.otherDeductions > 0 && <> · Descuentos − S/ {item.otherDeductions.toFixed(2)}</>}
+                                {item.paidAt && <> · Pagado el {fmtDay(item.paidAt)}</>}
+                              </div>
+                            </td>
+                            <td className="text-warning font-bold">S/ {item.net.toFixed(2)}</td>
+                            <td>
+                              <span className={`badge ${item.paid ? 'badge-success' : 'badge-warning'}`}>
+                                {item.paid ? 'Pagado' : 'Por pagar (no suma)'}
+                              </span>
+                            </td>
+                          </>
+                        )}
+                        {detailModal.type === 'staff' && item.kind === 'adv' && (
+                          <>
+                            <td>{item.staffName}</td>
+                            <td>
+                              <div className="font-medium">Adelanto del {fmtDay(item.date)}</div>
+                              <div className="text-xs text-text-muted">{item.concept}</div>
+                            </td>
+                            <td className="text-warning font-bold">S/ {item.amount.toFixed(2)}</td>
+                            <td>
+                              <span className={`badge ${item.discounted ? 'badge-success' : 'badge-info'}`}>
+                                {item.discounted ? 'Adelanto descontado' : 'Adelanto entregado'}
                               </span>
                             </td>
                           </>
