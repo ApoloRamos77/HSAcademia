@@ -645,11 +645,31 @@ public class FinancesPremiumService : IFinancesPremiumService
             totalExpenses = await expensesQuery.SumAsync(e => (decimal?)e.Amount) ?? 0m;
         }
 
-        // Nómina pagada del periodo
-        var staffTotal = await _context.StaffPayments
+        // Gastos de caja chica del periodo de la caja (las reposiciones no son gasto: solo mueven dinero)
+        var pettyCashExpenses = await _context.PettyCashTransactions
+            .Where(t => t.PettyCash.AcademyId == academyId && t.PettyCash.Month == month && t.PettyCash.Year == year
+                && t.Type == PettyCashTransactionType.Expense)
+            .SumAsync(t => (decimal?)t.Amount) ?? 0m;
+        if (pettyCashExpenses > 0)
+        {
+            totalExpenses += pettyCashExpenses;
+            if (includeBreakdown) expensesByCategory.Add(new ExpenseByCategoryDto { Category = "PettyCash", Total = pettyCashExpenses });
+        }
+
+        // Nómina del PERIODO que se paga: lo neto de las liquidaciones pagadas de este mes más los adelantos
+        // de este mes. La liquidación ya trae descontados sus adelantos, así que cada sol se cuenta una sola vez.
+        var staffPaid = await _context.StaffPayments
             .Where(sp => sp.AcademyId == academyId && sp.PeriodMonth == month && sp.PeriodYear == year
                 && sp.Status == StaffPaymentStatus.Paid)
             .SumAsync(sp => (decimal?)sp.TotalPaid) ?? 0m;
+        var staffAdvances = await _context.StaffAdvances
+            .Where(a => a.AcademyId == academyId && a.PeriodYear == year && a.PeriodMonth == month)
+            .SumAsync(a => (decimal?)a.Amount) ?? 0m;
+        var staffApproved = await _context.StaffPayments
+            .Where(sp => sp.AcademyId == academyId && sp.PeriodMonth == month && sp.PeriodYear == year
+                && sp.Status == StaffPaymentStatus.Pending)
+            .SumAsync(sp => (decimal?)sp.TotalPaid) ?? 0m;
+        var staffTotal = staffPaid + staffAdvances;
 
         return new FinanceSummaryDto
         {
@@ -661,6 +681,10 @@ public class FinancesPremiumService : IFinancesPremiumService
             TotalStoreRevenue = storeRevenue,
             TotalExpenses = totalExpenses,
             TotalStaffPayments = staffTotal,
+            StaffPaidLiquidations = staffPaid,
+            StaffAdvances = staffAdvances,
+            StaffApprovedUnpaid = staffApproved,
+            PettyCashExpenses = pettyCashExpenses,
             TotalDiscounts = totalDiscounts,
             TotalGiftCost = giftCost,
             NetBalance = (income + storeRevenue) - totalExpenses - staffTotal,
@@ -670,6 +694,52 @@ public class FinancesPremiumService : IFinancesPremiumService
 
     public Task<FinanceSummaryDto> GetFinanceSummaryAsync(Guid academyId, int month, int year) =>
         ComputeMonthAsync(academyId, month, year, includeBreakdown: true);
+
+    /// <summary>Detalle de la tarjeta Nómina: liquidaciones del periodo (pagadas y por pagar) y adelantos del periodo.</summary>
+    public async Task<PayrollMonthDetailDto> GetPayrollMonthDetailAsync(Guid academyId, int month, int year)
+    {
+        ValidatePeriod(month, year);
+        var liquidations = await _context.StaffPayments.AsNoTracking()
+            .Where(sp => sp.AcademyId == academyId && sp.PeriodMonth == month && sp.PeriodYear == year
+                && sp.Status != StaffPaymentStatus.Draft)
+            .OrderBy(sp => sp.Staff.FirstName).ThenBy(sp => sp.PeriodStart)
+            .Select(sp => new PayrollMonthLiquidationDto
+            {
+                Id = sp.Id,
+                StaffName = sp.Staff.FirstName + " " + sp.Staff.LastName,
+                PeriodStart = sp.PeriodStart,
+                PeriodEnd = sp.PeriodEnd,
+                Gross = sp.BaseAmount + sp.UnitsAmount + sp.Bonuses,
+                AdvancesDiscounted = sp.Lines.Where(l => l.Kind == StaffPaymentLineKind.Advance).Sum(l => (decimal?)l.Amount) ?? 0m,
+                OtherDeductions = sp.Lines.Where(l => l.Kind != StaffPaymentLineKind.Advance && l.Kind != StaffPaymentLineKind.Bonus).Sum(l => (decimal?)l.Amount) ?? 0m,
+                Net = sp.TotalPaid,
+                Paid = sp.Status == StaffPaymentStatus.Paid,
+                PaidAt = sp.PaidAt,
+                PaymentMethod = sp.PaymentMethod
+            })
+            .ToListAsync();
+
+        var advances = await _context.StaffAdvances.AsNoTracking()
+            .Where(a => a.AcademyId == academyId && a.PeriodYear == year && a.PeriodMonth == month)
+            .OrderBy(a => a.Date)
+            .Select(a => new PayrollMonthAdvanceDto
+            {
+                Id = a.Id,
+                StaffId = a.StaffId,
+                Date = a.Date,
+                Concept = a.Concept,
+                Amount = a.Amount,
+                Method = a.Method,
+                Discounted = a.StaffPaymentId != null
+            })
+            .ToListAsync();
+        var ids = advances.Select(a => a.StaffId).Distinct().ToList();
+        var names = await _context.Users.AsNoTracking().Where(u => ids.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => u.FirstName + " " + u.LastName);
+        advances.ForEach(a => a.StaffName = names.GetValueOrDefault(a.StaffId, ""));
+
+        return new PayrollMonthDetailDto { Liquidations = liquidations, Advances = advances };
+    }
 
     // ══════════════════════════════════════════
     // TREND DATA (Last N months)

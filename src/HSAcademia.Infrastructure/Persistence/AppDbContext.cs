@@ -660,6 +660,8 @@ public class AppDbContext : DbContext
             entity.Property(e => e.AcademyId).HasColumnName("academy_id").IsRequired();
             entity.Property(e => e.StaffId).HasColumnName("staff_id").IsRequired();
             entity.Property(e => e.Date).HasColumnName("date").HasColumnType("date");
+            entity.Property(e => e.PeriodYear).HasColumnName("period_year");
+            entity.Property(e => e.PeriodMonth).HasColumnName("period_month");
             entity.Property(e => e.Amount).HasColumnName("amount").HasColumnType("numeric(10,2)");
             entity.Property(e => e.Concept).HasColumnName("concept").HasMaxLength(150).IsRequired();
             entity.Property(e => e.Method).HasColumnName("method").HasMaxLength(30);

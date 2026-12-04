@@ -57,6 +57,10 @@ public class StaffAdvance
     public Guid AcademyId { get; set; }
     public Guid StaffId { get; set; }
     public DateTime Date { get; set; }
+    /// <summary>Periodo (mes) de planilla al que corresponde: lo descuenta la liquidación de ese mes
+    /// y el resumen financiero lo cuenta en ese mes.</summary>
+    public int PeriodYear { get; set; }
+    public int PeriodMonth { get; set; }
     public decimal Amount { get; set; }
     public string Concept { get; set; } = string.Empty;
     public string? Method { get; set; }

@@ -115,6 +115,15 @@ public class FinancesPremiumController : ControllerBase
         return Ok(result);
     }
 
+    /// <summary>Detalle de la tarjeta Nómina del resumen: liquidaciones y adelantos del periodo.</summary>
+    [HttpGet("payroll-detail")]
+    [RequirePermission(Permissions.FinancesSummary, Permissions.FinancesStaffPayments, AcademyWide = true)]
+    public async Task<IActionResult> GetPayrollDetail([FromQuery] int month, [FromQuery] int year)
+    {
+        try { return Ok(await _service.GetPayrollMonthDetailAsync(GetAcademyId(), month, year)); }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
     [HttpGet("my-payments")]
     public async Task<IActionResult> GetMyPayments([FromQuery] int month, [FromQuery] int year)
     {
