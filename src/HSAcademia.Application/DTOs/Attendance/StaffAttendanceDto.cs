@@ -28,6 +28,10 @@ public class StaffSessionDto
 
     /// <summary>Por qué este usuario no puede marcarla; null si puede.</summary>
     public string? BlockedReason { get; set; }
+    /// <summary>La lista aún no abre (web: Próxima).</summary>
+    public bool Upcoming { get; set; }
+    /// <summary>Partido sin hora/rival, postergado, suspendido o W.O.: no lleva asistencia.</summary>
+    public bool NoAttendance { get; set; }
 }
 
 public class StaffOptionDto

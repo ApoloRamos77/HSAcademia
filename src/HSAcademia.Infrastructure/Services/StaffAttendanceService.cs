@@ -42,16 +42,22 @@ public class StaffAttendanceService
             .ToDictionaryAsync(u => u.Id, u => (u.FirstName + " " + u.LastName).Trim());
     }
 
-    public async Task<List<StaffSessionDto>> GetSessionsAsync(Guid academyId, Guid userId, DateTime date)
+    public Task<List<StaffSessionDto>> GetSessionsAsync(Guid academyId, Guid userId, DateTime date) =>
+        GetSessionsAsync(academyId, userId, date, date, descending: false);
+
+    /// <summary>Sesiones de un rango de fechas (ambas inclusive, máximo 6 meses).</summary>
+    public async Task<List<StaffSessionDto>> GetSessionsAsync(Guid academyId, Guid userId, DateTime from, DateTime to, bool descending)
     {
         var scope = await ScopeAsync(academyId, userId);
-        var start = DateTime.SpecifyKind(date.Date, DateTimeKind.Utc);
-        var end = start.AddDays(1);
-        var events = (await _db.Events.AsNoTracking().Include(e => e.Headquarter)
-                .Where(e => e.AcademyId == academyId && !e.IsDeleted && e.StartTime >= start && e.StartTime < end)
-                .OrderBy(e => e.StartTime)
-                .ToListAsync())
+        var start = DateTime.SpecifyKind(from.Date, DateTimeKind.Utc);
+        var end = DateTime.SpecifyKind(to.Date, DateTimeKind.Utc).AddDays(1);
+        if (end <= start) throw new Exception("La fecha final debe ser igual o posterior a la inicial.");
+        if ((end - start).TotalDays > 186) throw new Exception("El rango máximo es de 6 meses.");
+        var query = _db.Events.AsNoTracking().Include(e => e.Headquarter)
+            .Where(e => e.AcademyId == academyId && !e.IsDeleted && e.StartTime >= start && e.StartTime < end);
+        var events = (await (descending ? query.OrderByDescending(e => e.StartTime) : query.OrderBy(e => e.StartTime)).ToListAsync())
             .Where(IsSession).Where(scope.Supervises).ToList();
+        var now = AcademyClock.WallNow;
 
         var eventIds = events.Select(e => e.Id).ToList();
         var marks = await _db.StaffAttendances.AsNoTracking()
@@ -90,7 +96,10 @@ public class StaffAttendanceService
                 Notes = mark?.Notes,
                 MarkedByName = mark?.MarkedByName,
                 MarkedAt = mark?.MarkedAt,
-                BlockedReason = blocked
+                BlockedReason = blocked,
+                Upcoming = now < AttendanceWindow.OpensAt(ev),
+                NoAttendance = AttendanceWindow.PendingMatchReason(ev) != null
+                    || ev.MatchStatus is MatchStatus.Postponed or MatchStatus.Suspended or MatchStatus.WalkoverWon or MatchStatus.WalkoverLost
             };
         }).ToList();
     }

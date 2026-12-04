@@ -120,3 +120,30 @@ public class StaffTrainingHistoryMonthDto
     public string Month { get; set; } = string.Empty;
     public List<StaffTrainingSessionDto> Sessions { get; set; } = new();
 }
+
+/// <summary>Sesión de la lista de asistencia (web): datos, conteos y estado.</summary>
+public class AttendanceSessionDto
+{
+    public Guid EventId { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public int Type { get; set; }
+    public string Date { get; set; } = string.Empty;        // YYYY-MM-DD
+    public string StartTime { get; set; } = string.Empty;   // HH:mm
+    public string EndTime { get; set; } = string.Empty;     // HH:mm
+    public List<Guid> CategoryIds { get; set; } = new();
+    public string CategoryName { get; set; } = string.Empty;
+    public Guid? HeadquarterId { get; set; }
+    public string HeadquarterName { get; set; } = string.Empty;
+    public string? TeacherName { get; set; }
+    /// <summary>taken | pending | today | upcoming | closed | none (partido sin hora/rival, postergado, suspendido o W.O.)</summary>
+    public string Status { get; set; } = string.Empty;
+    public int Expected { get; set; }
+    public int Marked { get; set; }
+    public int Present { get; set; }
+    public int Late { get; set; }
+    public int Absent { get; set; }
+    public int Excused { get; set; }
+    public bool AttendanceClosed { get; set; }
+    /// <summary>Por qué no se puede marcar ahora (null si se puede).</summary>
+    public string? BlockReason { get; set; }
+}
